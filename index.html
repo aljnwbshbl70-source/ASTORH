@@ -367,6 +367,7 @@ getDoc(doc(db, "botInfo", "status")).then(x => { BOT = x.data() || {}; }).catch(
 async function fetchCatalog() {
   const [sSnap, cSnap] = await Promise.all([getDoc(doc(db, "settings", "store")), getDocs(collection(db, "categories"))]);
   const raw = { s: sSnap.data() || {}, c: cSnap.docs.map(d => ({ id: d.id, ...d.data() })) };
+  raw.t = Date.now();
   try { localStorage.setItem("catalogV1", JSON.stringify(raw)); } catch {}
   return raw;
 }
@@ -381,7 +382,8 @@ async function init() {
   $("list").append(...Array.from({ length: 6 }, () => el("div", { class: "sk" })));
   let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV1")); } catch {}
   let fresh;
-  if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
+  if (cached?.c?.length && Date.now() - (cached.t || 0) < 3600e3) { applyCatalog(cached); fresh = null; }
+  else if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
   else {
     try { applyCatalog(await fetchCatalog()); }
     catch (e) { $("list").replaceChildren(el("p", { class: "empty", text: "تعذر تحميل المتجر: " + e.message })); return; }
@@ -424,8 +426,11 @@ function applySettings() {
   if (bgList.length && ls.get("bgOn", true)) { document.body.classList.add("hasbg"); startBg(bgList); } else $("bg").hidden = true;
   const w = String(S.whatsapp || "").replace(/\D/g, "");
   if (w && S.waFloat !== false) { $("wafab").href = `https://wa.me/${w}?text=${encodeURIComponent("السلام عليكم، عندي استفسار")}`; $("wafab").hidden = false; }
-  if (S.footer) $("fTxt").textContent = S.footer;
-  if (/^https?:\/\//i.test(S.insta || "")) $("fSoc").append(el("a", { href: S.insta, target: "_blank", rel: "noopener", text: "📸 تابعونا" }));
+  $("fTxt").textContent = [S.footer, S.commercialReg && ("السجل التجاري: " + S.commercialReg)].filter(Boolean).join("\n");
+  const httpOk = v => /^https?:\/\//i.test(v || "");
+  const SOC_LINKS = [["instagram", "📸 انستغرام"], ["facebook", "📘 فيسبوك"], ["tiktokHerb", "🎵 تيك توك العطارة"], ["tiktokCare", "🎵 تيك توك العناية"], ["snapchat", "👻 سناب شات"]];
+  const BRANCH_LINKS = [["mapHerb", "📍 موقع فرع العطارة"], ["mapCare", "📍 موقع فرع العناية"]];
+  $("fSoc").replaceChildren(...[...SOC_LINKS, ...BRANCH_LINKS].filter(([k]) => httpOk(S[k])).map(([k, t]) => el("a", { href: S[k], target: "_blank", rel: "noopener", text: t })));
   if (S.videoMode === "hero" && S.videoUrl) $("vidBox").replaceChildren(videoEl());
   if (S.notice) { $("notice").textContent = S.notice; $("notice").hidden = false; }
   const st = deliveryState();
@@ -1356,7 +1361,6 @@ async function watchMe() {
 function live(q, fn) { let first = true; onSnapshot(q, s => { if (first) { first = false; return; } fn(s); }, () => {}); }
 function startLive() {
   // المنتجات تُحمَّل عند فتح القسم فقط
-  live(collection(db, "categories"), s => { catsAll = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0)); cats = catsAll.filter(c => c.active !== false); render(); });
   live(doc(db, "botInfo", "hot"), s => { const m = {}; ((s.data()?.items) || []).forEach(x => { m[x.id] = x.qty; }); hot = m; render(); });
   live(doc(db, "settings", "store"), s => { S = s.data() || {}; loadHot().then(() => render()); if (S.freeFrom === undefined || S.freeFrom === "") S.freeFrom = 100;
     const mine = ls.get("th"); if (mine || S.color) setColor(mine || S.color);
