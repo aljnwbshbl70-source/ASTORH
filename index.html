@@ -368,7 +368,7 @@ async function fetchCatalog() {
   const [sSnap, cSnap] = await Promise.all([getDoc(doc(db, "settings", "store")), getDocs(collection(db, "categories"))]);
   const raw = { s: sSnap.data() || {}, c: cSnap.docs.map(d => ({ id: d.id, ...d.data() })) };
   raw.t = Date.now();
-  try { localStorage.setItem("catalogV1", JSON.stringify(raw)); } catch {}
+  try { localStorage.setItem("catalogV2", JSON.stringify(raw)); } catch {}
   return raw;
 }
 function applyCatalog(raw) {
@@ -380,7 +380,7 @@ function applyCatalog(raw) {
 }
 async function init() {
   $("list").append(...Array.from({ length: 6 }, () => el("div", { class: "sk" })));
-  let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV1")); } catch {}
+  let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV2")); } catch {}
   let fresh;
   if (cached?.c?.length && Date.now() - (cached.t || 0) < 3600e3) { applyCatalog(cached); fresh = null; }
   else if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
