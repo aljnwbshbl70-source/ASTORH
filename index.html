@@ -525,7 +525,7 @@ async function init() {
 function applySettings() {
   const name = S.storeName || "أسطورة العروس";
   document.title = name;
-  $("brand").textContent = name; $("heroT").textContent = S.heroTitle || "أهلاً بك في" + name; $("fName").textContent = name;
+  $("brand").textContent = name; $("heroT").textContent = S.heroTitle || "أهلاً بك في " + name; $("fName").textContent = name;
   if (S.heroSub) $("heroS").textContent = S.heroSub;
     setHeroStatus();
   const rs = document.documentElement.style;
@@ -1333,7 +1333,7 @@ function profilePhoneStep(base, after) {
       const ph = p.value.replace(/\D/g, "");
       if (ph.length < 9) { toast(G("تأكد من الجوال", "تأكدي من الجوال")); return; }
       const data = { name: base.name, phone: ph, gender: base.gender, email: me.email || "", favs: [], settings: {}, createdAt: serverTimestamp() };
-      try { await setDoc(doc(db, "customers", me.id), data); me = { id: me.id, ...data }; applyMe(); toast(G("أهلاً بك", "أهلاً بكِ") + me.name + " ✓"); close(); if (needVerify()) openVerify(after); else if (after) after(); }
+      try { await setDoc(doc(db, "customers", me.id), data); me = { id: me.id, ...data }; applyMe(); toast(G("أهلاً بك", "أهلاً بكِ") + " " + me.name + " ✓"); close(); if (needVerify()) openVerify(after); else if (after) after(); }
       catch (e) { toast("تعذر الحفظ: " + e.message); }
     } })]);
 }
@@ -1345,14 +1345,14 @@ async function googleLogin(after) {
   try {
     const r = await signInWithPopup(auth, new GoogleAuthProvider());
     await syncMe(r.user);
-    if (me?.new) profileSetup(after); else { toast(G("أهلاً بك", "أهلاً بكِ") + me.name + " ✓"); close(); if (after) after(); }
+    if (me?.new) profileSetup(after); else { toast(G("أهلاً بك", "أهلاً بكِ") + " " + me.name + " ✓"); close(); if (after) after(); }
   } catch (e) { toast(e.code === "auth/popup-closed-by-user" ? "أُلغي التسجيل" : "تعذر: " + e.code); }
 }
 const loginEmail = v => { const t = v.trim(); return /^[+0-9٠-٩\s-]{9,}$/.test(t) ? "p" + normPh(t) + "@customer.astorh.local" : t; };
 function authSheet(after) {
   if (me?.new) return profileSetup(after);
   const e1 = el("input", { type: "text", dir: "ltr", placeholder: "البريد الإلكتروني أو رقم الجوال" }), p1 = el("input", { type: "password", dir: "ltr", placeholder: "كلمة المرور" });
-  const done = async u => { await syncMe(u); if (me?.new) profileSetup(after); else { toast(G("أهلاً بك", "أهلاً بكِ") + me.name + " ✓"); close(); if (after) after(); } };
+  const done = async u => { await syncMe(u); if (me?.new) profileSetup(after); else { toast(G("أهلاً بك", "أهلاً بكِ") + " " + me.name + " ✓"); close(); if (after) after(); } };
   const run = fn => async () => { try { done((await fn()).user); } catch (e) { toast(e.code === "auth/invalid-credential" ? "البريد أو كلمة المرور غير صحيحة" : e.code === "auth/email-already-in-use" ? "البريد مسجل، سجّل دخول" : "تعذر: " + e.code); } };
   open([el("h2", { text: G("حيّاك الله", "حيّاكِ الله") }), el("p", { text: G("سجّل دخولك لتكمل طلبك وتتابعه بسهولة", "سجّلي دخولك لتكملي طلبك وتتابعيه بسهولة"), style: "color:var(--muted)" }), e1, el("div", { style: "height:8px" }), p1,
     el("button", { class: "pri", text: "دخول", style: "width:100%;margin-top:12px", onclick: run(() => signInWithEmailAndPassword(auth, loginEmail(e1.value), p1.value)) }),
@@ -1710,7 +1710,7 @@ function openCheckout() {
     if (dsel && !pickup.checked && !dsel.value) { toast(G("اختر الحي", "اختاري الحي")); btn.disabled = false; btn.textContent = "تأكيد وإرسال الطلب"; return; }
     const vd = vipDisc(subtotal()), fee = feeFor(subtotal(), pickup.checked, dsel?.value), total = subtotal() - vd + fee;
     const order = {
-      customerName: name.value.trim(), locationUrl: locUrl, phone: digits, uid: me?.id || "", address: pickup.checked ? "استلام من المحل" : (dsel?.value ? "حي" + dsel.value + " — " : "") + addr.value.trim(), pickup: pickup.checked, pickupSlot: pickup.checked ? pslot.value : "", gift: gift.checked ? { name: gName.value.trim(), message: gMsg.value.trim() } : null, notes: note.value.trim(),
+      customerName: name.value.trim(), locationUrl: locUrl, phone: digits, uid: me?.id || "", address: pickup.checked ? "استلام من المحل" : (dsel?.value ? "حي " + dsel.value + " — " : "") + addr.value.trim(), pickup: pickup.checked, pickupSlot: pickup.checked ? pslot.value : "", gift: gift.checked ? { name: gName.value.trim(), message: gMsg.value.trim() } : null, notes: note.value.trim(),
       items: cart.map(i => ({ pid: i.id, image: i.image, name: i.name, size: i.size, flavor: i.flavor, note: i.note || "", qty: i.qty, unitPrice: i.unit, price: i.unit * i.qty })),
       subtotal: subtotal(), discount: vd, deliveryFee: fee, total, status: "new", createdAt: serverTimestamp()
     };
