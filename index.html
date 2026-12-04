@@ -367,7 +367,7 @@ const BACKUP = {
 // "auto" = الأساسية، وتتحول للاحتياطية تلقائياً إذا لم تستجب. "primary" / "backup" = تثبيت يدوي لكل الزوار.
 const MODE = "auto";
 
-const TIMEOUT_MS = 4000, HEDGE_MS = 1500, WATCH_MS = 120_000, KEY = "astorh_db";
+const TIMEOUT_MS = 12000, HEDGE_MS = 4000, WATCH_MS = 120_000, KEY = "astorh_db";
 const safe = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch {} }, del: (k) => { try { sessionStorage.removeItem(k); } catch {} } };
 try { localStorage.removeItem(KEY + "_force"); localStorage.removeItem(KEY); } catch {}   // تنظيف تثبيت قديم من صفحة الدخول
 
@@ -375,7 +375,7 @@ try { localStorage.removeItem(KEY + "_force"); localStorage.removeItem(KEY); } c
 async function healthy(cfg) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
-    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/settings/store?key=${cfg.apiKey}`, { signal: ctl.signal, cache: "no-store" });
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/settings/store?mask.fieldPaths=storeName&key=${cfg.apiKey}`, { signal: ctl.signal, cache: "no-store" });
     return r.ok;
   } catch { return false; } finally { clearTimeout(t); }
 }
@@ -599,7 +599,7 @@ document.addEventListener("click", tipHide);
 
 /* ===== الإعدادات (المركز) ===== */
 const DEF_ANN = "زبائننا الكرام، أهلًا وسهلًا بكم \n\nنود إشعاركم بأن المتجر لا يزال قيد التطوير والتحديث، وأن المنتجات المعروضة حاليًا ليست مكتملة بعد.\n\nنعمل جاهدين على إضافة المزيد من المنتجات وتوفير جميع متطلباتكم واحتياجاتكم في أقرب وقت ممكن، لنقدم لكم تجربة تسوّق أفضل تليق بكم \n\nونسعد دائمًا باستقبال اقتراحاتكم وملاحظاتكم، فلا تبخلوا علينا بآرائكم عبر زر «اقتراح» الموجود في قسم الإعدادات.\n\nشكرًا لثقتكم ودعمكم، ونسعد بوجودكم معنا \n\nمتجرنا يكبر بكم، واقتراحاتكم تصنع الفرق. ";
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.1.0";
 const openPage = nodes => { open(nodes); $("ov").classList.add("page"); };
 const TXT_DEFAULT = {
   about: "أسطورة العروس متجر يهتم بتقديم منتجات العناية والعطارة بجودة مختارة، ونسعد بخدمتكم دائماً.",
@@ -1257,6 +1257,19 @@ const STEPS = [["new", "🆕", "استلمنا طلبك"], ["buying", "", "نج�
 const MSG = { new: "وصلنا طلبك وننتظر تأكيده", buying: "جاري تجهيز طلبك", preparing: "جاري تجهيز طلبك", bought: "تم شراء طلبك وسيخرج قريباً", delivering: "مندوبنا في الطريق إليك", done: "وصل طلبك، بالعافية", cancelled: "تم إلغاء الطلب" };
 const agoAr = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 6e4)); return m < 1 ? "الآن" : m < 60 ? `منذ ${m} دقيقة` : m < 1440 ? `منذ ${Math.floor(m / 60)} ساعة` : `منذ ${Math.floor(m / 1440)} يوم`; };
 const linkBtn = (href, text, bg) => el("a", { href, target: "_blank", rel: "noopener", text, style: `display:block;text-align:center;padding:10px;border-radius:12px;text-decoration:none;margin-top:8px;${bg ? `background:${bg};color:#fff;font-weight:700` : "border:1px solid var(--line);color:inherit"}` });
+/* بطاقة المندوب: المواصفات يكتبها البوت داخل الطلب */
+function courierBox(o, closed) {
+  const c = o.courierInfo && o.courierInfo.uid === o.courierUid ? o.courierInfo : null;
+  const cp = String(o.courierPhone || "").replace(/\D/g, "");
+  const row = (a, b) => b ? el("div", { class: "row" }, el("span", { class: "muted", text: a }), el("b", { text: b })) : null;
+  return el("div", { style: "border:1px solid var(--line);border-radius:16px;padding:12px;margin:10px 0" }, ...[
+    el("h3", { text: "🚚 مندوبك", style: "margin:0 0 8px" }),
+    row("الاسم", o.courier), row("الجوال", cp && !closed ? "0" + cp.replace(/^(966|0)/, "") : ""),
+    row("السيارة", c?.carType), row("اللون", c?.carColor), row("رقم اللوحة", c?.plate),
+    row("التقييم", c?.ratings ? `⭐ ${c.rating} من 5 (${c.ratings})` : ""),
+    cp && !closed ? linkBtn(`tel:+${cp}`, "📞 اتصال بالمندوب") : null, cp && !closed ? linkBtn(`https://wa.me/${cp}`, "💬 واتساب المندوب") : null
+  ].filter(Boolean));
+}
 function trackView(id) {
   const ref = doc(db, "orders", id), box = el("div", { text: "جارٍ التحميل..." });
   let lastSt = null, codeVal = null, codeTry = 0; const codeBox = el("div");
@@ -1281,16 +1294,13 @@ function trackView(id) {
     n.push(el("p", { class: "muted", text: (o.pickup ? "" : "") + (o.address || "") }));
     n.push(...houseNodes(o));
     if (o.gift?.name) n.push(el("p", { class: "muted", text: "هدية إلى" + o.gift.name }));
-    if (o.courier) {
-      n.push(el("p", { text: "المندوب: " + o.courier }));
-      const cp = String(o.courierPhone || "").replace(/\D/g, "");
-      if (o.status === "delivering" && cp) n.push(linkBtn(`tel:+${cp}`, "اتصال بالمندوب"), linkBtn(`https://wa.me/${cp}`, "واتساب المندوب"));
-    }
+    if (o.courier && o.status !== "cancelled") n.push(courierBox(o, closed));
     n.push(...(o.items || []).map(i => el("div", { class: "row" }, el("span", { text: `${i.qty}x ${i.name}${i.size ? " (" + i.size + ")" : ""}` }), el("b", { text: money(i.price) }))),
       ...[["المنتجات", o.subtotal], ["الخصم", o.discount ? -o.discount : 0], ["التوصيل", o.deliveryFee]].filter(r => Number(r[1])).map(r => el("div", { class: "row muted" }, el("span", { text: r[0] }), el("span", { text: money(r[1]) }))),
       el("div", { class: "row tot" }, el("span", { text: "الإجمالي" }), el("span", { text: money(o.total || 0) })));
     const bn = botNumber();
-    if (bn && o.status !== "cancelled") n.push(el("a", { href: `https://wa.me/${bn}?text=${encodeURIComponent("متابعة طلبي \nرقم الطلب: " + id + "\n\nاضغط إرسال لمتابعة طلبك")}`, target: "_blank", rel: "noopener", text: o.waTrack ? "المتابعة عبر واتساب مفعّلة" : "متابعة الطلب عبر واتساب", style: "display:block;text-align:center;padding:12px;border-radius:12px;background:#25d366;color:#fff;font-weight:700;text-decoration:none;margin-top:10px" }));
+    if (isVerified() && !closed) n.push(el("p", { text: "✅ المتابعة مفعّلة تلقائياً على واتسابك " + me.phone, style: "color:var(--ok);font-weight:700;text-align:center" }));
+    else if (bn && o.status !== "cancelled") n.push(el("a", { href: `https://wa.me/${bn}?text=${encodeURIComponent("متابعة طلبي \nرقم الطلب: " + id + "\n\nاضغط إرسال لمتابعة طلبك")}`, target: "_blank", rel: "noopener", text: o.waTrack ? "المتابعة عبر واتساب مفعّلة" : "متابعة الطلب عبر واتساب", style: "display:block;text-align:center;padding:12px;border-radius:12px;background:#25d366;color:#fff;font-weight:700;text-decoration:none;margin-top:10px" }));
     const w = String(S.whatsapp || "").replace(/\D/g, "");
     if (w) n.push(el("a", { href: `https://wa.me/${w}?text=${encodeURIComponent("بخصوص طلبي رقم" + id.slice(0, 6))}`, target: "_blank", rel: "noopener", text: "تواصل مع المتجر", style: "display:block;text-align:center;padding:10px;border-radius:12px;border:1px solid var(--line);text-decoration:none;color:inherit;margin-top:10px" }));
     if (o.status === "new" && !o.courier && !o.courierUid) n.push(el("button", { text: "إلغاء الطلب", style: "width:100%;margin-top:8px;color:var(--bad)", onclick: () => { if (confirm("تأكيد إلغاء الطلب؟")) updateDoc(ref, { status: "cancelled" }).then(() => toast("تم إلغاء الطلب")).catch(() => toast("تعذر الإلغاء، تواصل مع المتجر")); } }));
