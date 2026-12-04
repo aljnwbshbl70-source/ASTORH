@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -514,8 +515,7 @@ async function init() {
   $("list").append(...Array.from({ length: 6 }, () => el("div", { class: "sk" })));
   let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV2")); } catch {}
   let fresh;
-  if (cached?.c?.length && Date.now() - (cached.t || 0) < 3600e3) { applyCatalog(cached); fresh = null; }
-  else if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
+  if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
   else {
     try { applyCatalog(await fetchCatalog()); }
     catch (e) { $("list").replaceChildren(el("p", { class: "empty", text: "تعذر تحميل المتجر: " + e.message })); return; }
