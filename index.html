@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<link rel="preconnect" href="https://wsrv.nl" crossorigin><link rel="preconnect" href="https://i.ibb.co" crossorigin><link rel="preconnect" href="https://www.gstatic.com" crossorigin><link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://i.ibb.co" crossorigin><link rel="preconnect" href="https://www.gstatic.com" crossorigin><link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js"><link rel="modulepreload" href="https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js">
 <title>أسطورة العروس</title>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -87,7 +87,7 @@ header{backdrop-filter:blur(14px);background:color-mix(in srgb,var(--card) 88%,t
 .hero{background:linear-gradient(135deg,var(--soft),transparent);border-radius:0 0 28px 28px;margin:0 -16px;padding:34px 16px 18px}
 .vid{position:relative;border-radius:20px;overflow:hidden;aspect-ratio:16/9;background:#000;margin:14px 0;box-shadow:var(--sh)}
 .vid iframe,.vid video{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
-.pc{animation:up .4s both}@keyframes up{from{opacity:0;transform:translateY(10px)}}
+.pc{animation:up .18s both}@keyframes up{from{opacity:0;transform:translateY(10px)}}
 .sheet{animation:sl .3s}@keyframes sl{from{transform:translateY(30px);opacity:0}}
 .fbar{position:fixed;bottom:14px;left:0;right:0;margin:auto;width:calc(100% - 28px);max-width:520px;z-index:70;display:flex;justify-content:space-between;background:var(--accent);color:#fff;border:0;border-radius:16px;padding:14px 18px;font-weight:700;box-shadow:var(--sh)}
 body{padding-bottom:84px}
@@ -449,14 +449,43 @@ function el(tag, props = {}, ...kids) {
   kids.flat().forEach(c => c != null && e.append(c));
   return e;
 }
-const fast = (src, w) => `https://wsrv.nl/?url=${encodeURIComponent(src)}&w=${w}&h=${w}&fit=cover&output=webp&q=70`;
-/* صورة سريعة: نسخة مصغّرة WebP من الأصل (w=0 يعطّل التصغير)، وإن تعذّرت يرجع للأصل ثم للصورة البديلة */
-const img = (src, cls = "", w = 300) => {
-  const i = el("img", { alt: "", class: cls, loading: "lazy", decoding: "async" });
-  const proxied = !!(w && src && /^https?:\/\//.test(src)); let step = 0;
-  i.onerror = () => { if (step === 0 && proxied) { step = 1; i.src = src; } else { i.onerror = null; i.src = NO_IMG; i.style.opacity = 1; } };
-  i.style.background = "var(--soft)"; i.style.transition = "opacity .25s"; i.style.opacity = 0; i.onload = () => { i.style.opacity = 1; };
-  i.src = proxied ? fast(src, w) : (src || NO_IMG);
+/* ===== محرك الصور السريع =====
+   - الصورة من مصدرها مباشرة (بدون وسيط يبطّئ أول تحميل)
+   - المنتج يُرسَل له مصغّرة thumbs (خفيفة) وتُعرض في البطاقات، والأصلية في صفحة المنتج
+   - أول ٨ صور تُحمَّل فوراً بأولوية عالية، والباقي كسول، وتُسخَّن مسبقاً بمجرد وصول البيانات
+   - ما انحمّل مرة يظهر لحظياً، بدون وميض ولا إخفاء */
+const fast = src => src;
+const _ok = new Set(), _wl = new Set(), _keep = []; let _eager = 8;
+const isHttp = u => /^https?:\/\//.test(u || "");
+const thumbOf = p => p?.thumbs?.[0] || p?.images?.[0] || "";
+function warm(urls, hi) {
+  for (const u of urls) {
+    if (!isHttp(u) || _ok.has(u) || _wl.has(u)) continue;
+    _wl.add(u);
+    const m = new Image(); m.decoding = "async"; if (hi) m.fetchPriority = "high";
+    m.onload = () => { _ok.add(u); }; m.onerror = () => { _wl.delete(u); };
+    m.src = u; _keep.push(m); if (_keep.length > 80) _keep.shift();
+  }
+}
+/* src: الصورة المعروضة، alt: بديل إن فشلت، lo: صورة خفيفة تظهر فوراً ثم تُستبدل بـ src */
+const img = (src, cls = "", w = 300, lo = "", alt = "") => {
+  const hit = isHttp(src) && _ok.has(src), eager = !!src && (hit || _eager > 0);
+  if (eager && !hit) _eager--;
+  const i = el("img", { alt: "", class: cls, decoding: "async" });
+  i.loading = eager ? "eager" : "lazy"; if (eager) i.fetchPriority = "high";
+  i.style.background = "var(--soft)";
+  let step = 0;
+  i.onerror = () => {
+    if (step === 0 && alt && alt !== i.src) { step = 1; i.src = alt; }
+    else { i.onerror = null; i.src = NO_IMG; }
+  };
+  i.onload = () => { if (isHttp(i.currentSrc)) _ok.add(i.currentSrc); };
+  if (lo && isHttp(lo) && !hit && isHttp(src)) {
+    i.src = lo;
+    const f = new Image(); f.decoding = "async";
+    f.onload = () => { _ok.add(src); i.src = src; }; f.onerror = () => {};
+    f.src = src;
+  } else i.src = src || NO_IMG;
   return i;
 };
 const money = n => (Math.round(n * 100) / 100) + "ر.س";
@@ -1029,8 +1058,8 @@ function priceLabel(p) {
 }
 function card(p) {
   const out = p.status === "soldout";
-  return el("div", { class: "pc", onclick: () => openProduct(p) },
-    img(p.images?.[0]),
+  return el("div", { class: "pc", onclick: () => openProduct(p), onpointerdown: () => warm((p.images || []).slice(0, 3), true) },
+    img(thumbOf(p), "", 0, "", p.images?.[0]),
     out ? null : el("button", { class: "qa", text: "+", "aria-label": "إضافة", onclick: e => { e.stopPropagation(); quickAdd(p); } }),
     out ? el("span", { class: "tag out", text: "نافد" }) : hotIds().includes(p.id) ? el("span", { class: "tag", text: "الأكثر طلباً" }) : p.badge ? el("span", { class: "tag", text: p.badge }) : p.featured ? el("span", { class: "tag", text: "مميز" }) : null,
     el("div", { class: "b" }, el("p", { class: "n", text: p.name }), el("div", { class: "c", text: p.categoryName || "" }), el("div", { class: "p" }, p.oldPrice > p.minPrice ? el("s", { text: money(p.oldPrice) + " ", style: "color:var(--muted);font-size:.7em" }) : null, priceLabel(p))));
@@ -1078,19 +1107,36 @@ const inSubTiles = () => view === "home" && !term && !!selCat && !selSub && subs
 const catIdsOf = id => [id, ...cats.filter(c => c.parentId === id).map(c => c.id)];
 function mergeProducts(docs) {
   const m = new Map(prods.map(p => [p.id, p]));
-  docs.forEach(d => { const o = { id: d.id, ...d.data() }; if (o.status !== "hidden") m.set(o.id, o); else m.delete(o.id); });
+  const fresh = [];
+  docs.forEach(d => { const o = { id: d.id, ...d.data() }; if (o.status !== "hidden") { m.set(o.id, o); fresh.push(o); } else m.delete(o.id); });
   prods = [...m.values()];
+  if (fresh.length <= 40) warm(fresh.slice(0, 16).map(thumbOf), true);
+}
+const PC_KEY = "prodCacheV1";
+const pcAll = () => { try { return JSON.parse(localStorage.getItem(PC_KEY)) || {}; } catch { return {}; } };
+const pcGet = k => pcAll()[k]?.l;
+function pcSet(k, list) {
+  try {
+    const m = pcAll(); m[k] = { t: Date.now(), l: list };
+    Object.keys(m).sort((a, b) => m[b].t - m[a].t).slice(14).forEach(x => delete m[x]);
+    localStorage.setItem(PC_KEY, JSON.stringify(m));
+  } catch {}
 }
 async function ensureCat(id, only = false) {
   if (allLoaded || catLoaded[id]) return;
   catLoaded[id] = 1; catErr[id] = false;
-  const ids = only ? [id] : catIdsOf(id), lim = catLimit[id] || 30, parts = [];
+  const ids = only ? [id] : catIdsOf(id), lim = catLimit[id] || 30, parts = [], ck = id + (only ? "|o" : "");
   for (let i = 0; i < ids.length; i += 10) parts.push(ids.slice(i, i + 10));
+  const old = lim === 30 ? pcGet(ck) : null;   // نسخة الزيارة السابقة تظهر فوراً
+  if (old?.length) { mergeProducts(old.map(o => ({ id: o.id, data: () => { const { id: _x, ...r } = o; return r; } }))); render(); }
   try {
     const snaps = await Promise.all(parts.map(b => getDocs(query(collection(db, "products"), where("categoryId", "in", b), limit(lim)))));
-    mergeProducts(snaps.flatMap(x => x.docs));
+    const docs = snaps.flatMap(x => x.docs);
+    if (old?.length) { const keep = new Set(docs.map(d => d.id)), gone = new Set(old.map(o => o.id).filter(x => !keep.has(x))); if (gone.size) prods = prods.filter(p => !gone.has(p.id)); }
+    mergeProducts(docs);
+    if (lim === 30) pcSet(ck, docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status !== "hidden"));
     catLoaded[id] = 2;
-  } catch (e) { catErr[id] = true; }   // لا إعادة تلقائية: زر «إعادة المحاولة»
+  } catch (e) { if (!old?.length) catErr[id] = true; else catLoaded[id] = 2; }   // لا إعادة تلقائية: زر «إعادة المحاولة»
   render();
 }
 function ensureAll() {
@@ -1161,6 +1207,7 @@ function render() {
   renderProducts();
 }
 function renderProducts() {
+  _eager = 8;
   $("hbox").hidden = !(view === "home" && !selCat && !selType && !selCountry && !term);
   let list = term ? searchIdx(term) : prods.filter(matches).sort(sorter);
   if (view === "offers") list = list.filter(p => p.offer);
@@ -1715,8 +1762,8 @@ function openProduct(p) {
     const sel = flavors.filter(f => flQty[f.name] > 0).map(f => ({ flavor: f.name, qty: flQty[f.name], unit: flUnit(f) }));
     return sel.length ? sel : [{ flavor: "", qty: 1, unit: basePrice() }];
   };
-  const main = img(p.images?.[0], "pv", 800);
-  const thumbs = el("div", { class: "th" }, ...(p.images || []).map((u, i) => { const t = img(u, i ? "" : "on", 120); t.onclick = () => { main.src = /^https?:\/\//.test(u) ? fast(u, 800) : u; thumbs.querySelectorAll("img").forEach(x => x.classList.remove("on")); t.classList.add("on"); }; return t; }));
+  const main = img(p.images?.[0], "pv", 800, p.thumbs?.[0] && p.thumbs[0] !== p.images?.[0] ? p.thumbs[0] : "");
+  const thumbs = el("div", { class: "th" }, ...(p.images || []).map((u, i) => { const t = img(p.thumbs?.[i] || u, i ? "" : "on", 0, "", u); t.onclick = () => { main.src = u; thumbs.querySelectorAll("img").forEach(x => x.classList.remove("on")); t.classList.add("on"); }; return t; }));
   const priceEl = el("div", { class: "price" }), qtyEl = el("b", { text: "1" }), addBtn = el("button", { class: "pri stick", style: "width:100%;margin-top:14px" });
   const refresh = () => {
     const total = lines().reduce((s, l) => s + l.unit * l.qty, 0);
