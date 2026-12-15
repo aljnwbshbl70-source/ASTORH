@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -290,6 +289,14 @@ header{border-bottom:1px solid var(--gold)}
 .ocard .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.ocard .acts button{flex:1}
 details.box summary{cursor:pointer;font-weight:700}
 .guide img,.guide iframe,.guide video{width:100%;border-radius:12px;margin-top:8px;border:0}.guide iframe{aspect-ratio:16/9}
+
+.vipwait{display:flex;flex-direction:column;align-items:center;gap:14px;padding:70px 0;text-align:center}
+.vipwait button{min-width:220px;opacity:.85}
+.vipframe{width:100%;border:0;display:block;min-height:420px;border-radius:16px}
+.vipfull{width:100%;height:100dvh;border:0;display:block}
+.ov.page .sheet:has(> .vipfull){padding:0!important;overflow:hidden}
+.vipx{position:fixed;top:12px;left:12px;z-index:5;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;border:0;font-size:18px;padding:0;cursor:pointer}
+.vipc{position:fixed;bottom:18px;left:16px;z-index:6;padding:12px 18px;border:0;border-radius:99px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-weight:800;box-shadow:0 10px 22px rgba(0,0,0,.25);cursor:pointer}
 </style>
 </head>
 <body>
@@ -515,7 +522,8 @@ async function init() {
   $("list").append(...Array.from({ length: 6 }, () => el("div", { class: "sk" })));
   let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV2")); } catch {}
   let fresh;
-  if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
+  if (cached?.c?.length && Date.now() - (cached.t || 0) < 3600e3) { applyCatalog(cached); fresh = null; }
+  else if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
   else {
     try { applyCatalog(await fetchCatalog()); }
     catch (e) { $("list").replaceChildren(el("p", { class: "empty", text: "تعذر تحميل المتجر: " + e.message })); return; }
@@ -1020,6 +1028,7 @@ function matches(p) {
   return true;
 }
 function priceLabel(p) {
+  if (p.vip) return "";
   if (p.useScale) {
     const perKg = Number(p.kiloPrice) || 0;
     return `${money(perKg)} / كيلو`;
@@ -1030,7 +1039,7 @@ function priceLabel(p) {
 function card(p) {
   const out = p.status === "soldout";
   return el("div", { class: "pc", onclick: () => openProduct(p) },
-    img(p.images?.[0]),
+    img(p.cover || p.images?.[0]),
     out ? null : el("button", { class: "qa", text: "+", "aria-label": "إضافة", onclick: e => { e.stopPropagation(); quickAdd(p); } }),
     out ? el("span", { class: "tag out", text: "نافد" }) : hotIds().includes(p.id) ? el("span", { class: "tag", text: "الأكثر طلباً" }) : p.badge ? el("span", { class: "tag", text: p.badge }) : p.featured ? el("span", { class: "tag", text: "مميز" }) : null,
     el("div", { class: "b" }, el("p", { class: "n", text: p.name }), el("div", { class: "c", text: p.categoryName || "" }), el("div", { class: "p" }, p.oldPrice > p.minPrice ? el("s", { text: money(p.oldPrice) + " ", style: "color:var(--muted);font-size:.7em" }) : null, priceLabel(p))));
@@ -1226,6 +1235,7 @@ function startBg(list) {
     if (i === list.length) setTimeout(() => { tr.style.transition = "none"; tr.style.transform = "translateX(0)"; i = 0; }, 1450); }, 5000);
 }
 function quickAdd(p) {
+  if (p._parent || p.vip) return openProduct(p);
   if (p._parent) return openProduct(p);
   const s = p.sizes || [];
   if (s.length === 1 && !(p.flavors || []).length && s[0].stock !== 0 && !(p.useScale && isWSize(s[0]))) {
@@ -1684,6 +1694,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
 const isWSize = s => !!s && (s.unit === "كيلو" || s.unit === "جرام");
 const wGrams = s => (s.unit === "كيلو" ? 1000 : 1) * (Number(s.amount) || 1);
 function openProduct(p) {
+  if (p.vip) return openVip(p);
   if (p._partial) {
     const pid = p._parent ? p._parent.id : p.id, fl = p._flavor || "";
     getDoc(doc(db, "products", pid)).then(d => {
@@ -1776,6 +1787,122 @@ function openProduct(p) {
   refresh(); openPage(nodes);
   if (p.images?.[0]) Object.assign($("ov").style, { backgroundImage: `linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("${p.images[0]}")`, backgroundSize: "cover", backgroundPosition: "center" });
 }
+
+/* ===== منتج VIP: قراءة ملف الواجهة من Firestore ===== */
+function vipBridgeFn() {
+  const pend = {}; let rid = 0;
+  const call = m => new Promise((res, rej) => {
+    const id = ++rid; pend[id] = { res, rej };
+    parent.postMessage(Object.assign({ type: "astorh-cm", rid: id }, m), "*");
+    setTimeout(() => { if (pend[id]) { delete pend[id]; rej(new Error("timeout")); } }, 15000);
+  });
+  addEventListener("message", e => {
+    const d = e.data || {};
+    if (d.type !== "astorh-cm-res" || !pend[d.rid]) return;
+    const p = pend[d.rid]; delete pend[d.rid];
+    d.ok ? p.res(d.data) : p.rej(new Error(d.error || "error"));
+  });
+  window.astorh = {
+    add: i => parent.postMessage({ type: "astorh-add", item: i }, "*"),
+    buy: a => { (a || []).forEach(i => parent.postMessage({ type: "astorh-add", item: i }, "*")); parent.postMessage({ type: "astorh-open-cart" }, "*"); },
+    openCart: () => parent.postMessage({ type: "astorh-open-cart" }, "*"),
+    comments: {
+      list: () => call({ op: "list" }),
+      add: text => call({ op: "add", text: String(text || "") }),
+      remove: id => call({ op: "del", id: String(id || "") }),
+      login: () => call({ op: "login" }).catch(() => {})
+    }
+  };
+}
+const VIP_BRIDGE = "<script>(" + vipBridgeFn.toString() + ")();<\/script>";
+function vipSrc(html, vars = "") {
+  const inj = VIP_BRIDGE + (vars ? `<style>:root{${vars}}</style>` : "");
+  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, inj + "</head>") : inj + html;
+}
+function themeVars() {
+  const rs = getComputedStyle(document.documentElement), v = n => rs.getPropertyValue(n).trim();
+  return `--accent:${v("--accent")};--accent2:${v("--accent2")};--soft:${v("--soft")};--bg:${v("--bg")};--card:${v("--card")};--ink:${v("--ink")};--muted:${v("--muted")};--line:${v("--line")}`;
+}
+
+let currentVip = null;
+async function openVip(p) {
+  currentVip = p;
+  const wait = el("button", { class: "pri", disabled: "", text: "⏳ انتظر شوي..." });
+  openPage([el("div", { class: "vipwait" }, el("h2", { text: p.name }), el("p", { class: "muted", text: "جارٍ قراءة الملف..." }), wait)]);
+  const [snap] = await Promise.all([
+    getDoc(doc(db, "vipPages", p.id)).catch(() => null),
+    new Promise(r => setTimeout(r, 3000))
+  ]);
+  if ($("ov").hidden) return;
+  const html = snap && snap.exists() ? snap.data().html : "";
+  if (!html) { openPage([el("p", { class: "muted", text: "تعذر تحميل المنتج، حاول لاحقاً" }), backBtn(close, "إغلاق")]); return; }
+  const frame = el("iframe", {
+    class: "vipfull", "data-vip": "1",
+    sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation",
+    allow: "autoplay; fullscreen; encrypted-media; picture-in-picture; accelerometer; gyroscope",
+    allowfullscreen: "",
+    srcdoc: vipSrc(html)
+  });
+  const x = el("button", { class: "vipx", text: "✕", "aria-label": "إغلاق", onclick: close });
+  openPage([frame, x]);
+}
+
+function addVipItem(it = {}) {
+  const id = String(it.id || "vip").slice(0, 60);
+  const size = String(it.size || "").slice(0, 60);
+  const note = String(it.note || "").slice(0, 200);
+  const qty = Math.max(1, Math.min(50, Math.floor(+it.qty) || 1));
+  const key = [id, size, "", note].join("|");
+  const ex = cart.find(i => i.key === key);
+  if (ex) ex.qty = Math.min(50, ex.qty + qty);
+  else cart.push({
+    key, id, name: String(it.name || "منتج").slice(0, 120),
+    image: /^https?:\/\//.test(it.image || "") ? it.image : "",
+    size, flavor: "", note,
+    unit: Math.max(0, Number(it.price) || 0), qty
+  });
+  saveCart();
+  toast("تمت الإضافة للسلة ✓");
+}
+async function vipCm(d, frame) {
+  const reply = (ok, data, error) => frame.contentWindow && frame.contentWindow.postMessage({ type: "astorh-cm-res", rid: d.rid, ok, data, error }, "*");
+  try {
+    if (!currentVip) throw new Error("no-product");
+    if (d.op === "list") {
+      const snap = await getDocs(query(collection(db, "comments"), where("pid", "==", currentVip.id)));
+      const list = snap.docs.map(x => {
+        const c = x.data();
+        return { id: x.id, name: c.name || "زائر", text: c.text || "", reply: c.reply || "",
+                 mine: !!(me && !me.new && c.cid === me.id), ts: (c.createdAt?.seconds || 0) * 1000 };
+      }).sort((a, b) => b.ts - a.ts);
+      return reply(true, { list, loggedIn: !!(me && !me.new), name: me && !me.new ? me.name : "" });
+    }
+    if (d.op === "login") { authSheet(() => openVip(currentVip)); return reply(true, {}); }
+    if (d.op === "add") {
+      if (!me || me.new) throw new Error("login");
+      const text = String(d.text || "").trim().slice(0, 500);
+      if (!text) throw new Error("empty");
+      await addDoc(collection(db, "comments"), { pid: currentVip.id, pname: currentVip.name, cid: me.id, phone: me.phone || "", name: me.name, gender: me.gender, avatar: me.avatar || "", text, createdAt: serverTimestamp() });
+      return reply(true, {});
+    }
+    if (d.op === "del") {
+      const ref = doc(db, "comments", String(d.id || ""));
+      const snap = await getDoc(ref);
+      if (!snap.exists() || !me || snap.data().cid !== me.id) throw new Error("forbidden");
+      await deleteDoc(ref);
+      return reply(true, {});
+    }
+    throw new Error("bad-op");
+  } catch (err) { reply(false, null, String(err.message || err)); }
+}
+window.addEventListener("message", e => {
+  const f = document.querySelector("iframe[data-vip]");
+  if (!f || e.source !== f.contentWindow) return;
+  const d = e.data || {};
+  if (d.type === "astorh-cm") vipCm(d, f);
+  else if (d.type === "astorh-add") addVipItem(d.item);
+  else if (d.type === "astorh-open-cart") openCart();
+});
 
 /* السلة */
 const saveCart = () => { ls.set("cart", cart); updateCart(); };
@@ -1915,4 +2042,4 @@ $("fRet").onclick = () => openPage([el("h2", { text: "↺ سياسة الاست�
 init();
 </script>
 </body>
-                                                                                                                                                                                                                                                      </html>
+ </html>
