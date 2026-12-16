@@ -1839,7 +1839,7 @@ async function openVip(p) {
   const frame = el("iframe", {
     class: "vipfull", "data-vip": "1",
     sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation",
-    allow: "autoplay; fullscreen; encrypted-media; picture-in-picture; accelerometer; gyroscope",
+    allow: "autoplay; fullscreen; encrypted-media; picture-in-picture; accelerometer; gyroscope; web-share; clipboard-write",
     allowfullscreen: "",
     srcdoc: vipSrc(html)
   });
