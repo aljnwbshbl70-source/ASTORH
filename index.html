@@ -566,6 +566,7 @@ function applySettings() {
   if (bgList.length && ls.get("bgOn", true)) { document.body.classList.add("hasbg"); startBg(bgList); } else $("bg").hidden = true;
   const w = String(S.whatsapp || "").replace(/\D/g, "");
   if (w && S.waFloat !== false) { $("wafab").href = `https://wa.me/${w}?text=${encodeURIComponent("السلام عليكم، عندي استفسار")}`; $("wafab").hidden = false; }
+  loadContacts().then(l => { if (l.length && S.waFloat !== false) $("wafab").hidden = false; });
   $("fTxt").textContent = [S.footer, S.commercialReg && ("السجل التجاري: " + S.commercialReg)].filter(Boolean).join("\n");
   const httpOk = v => /^https?:\/\//i.test(v || "");
   const SOC_LINKS = [["instagram", "انستغرام"], ["facebook", "فيسبوك"], ["tiktokHerb", "تيك توك العطارة"], ["tiktokCare", "تيك توك العناية"], ["snapchat", "سناب شات"]];
@@ -724,6 +725,7 @@ function openNotif() {
     sw("offers", "إشعارات العروض الجديدة", true),
     sw("discounts", "إشعارات التخفيضات", true),
     sw("status", "إشعارات حالة الطلب", true),
+    sw("stock", "إشعارات توفر المنتجات", true),
     el("p", { class: "muted", style: "font-size:.8rem", text: "تُحفظ تفضيلاتك هنا. ستُفعّل الإشعارات الفورية لاحقاً." })
   ]);
 }
@@ -802,11 +804,29 @@ function openPrivacy() {
   ]);
 }
 function openText(title, body) { sheetBack(title, [el("p", { text: body, style: "white-space:pre-line;line-height:1.9" })]); }
+/* ===== نافذة أرقام التواصل (تُدار من لوحة الإدارة، قراءة واحدة لكل زيارة) ===== */
+var contactsP = null;
+function loadContacts() {
+  return contactsP ||= getDocs(collection(db, "contactNumbers"))
+    .then(x => x.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.active !== false && /^\d{8,15}$/.test(String(c.phone || ""))).sort((a, b) => (a.order || 0) - (b.order || 0)))
+    .catch(() => { contactsP = null; return []; });
+}
+async function openContacts() {
+  const list = await loadContacts(), def = $("wafab");
+  if (!list.length) { if (def && def.href && !def.hidden) window.location.href = def.href; else toast("التواصل غير متاح حالياً"); return; }
+  sheetBack("📞 تواصل معنا", [
+    el("p", { class: "muted", text: "اختر الرقم المناسب وسيفتح واتساب" }),
+    ...list.map(c => el("a", { href: `https://wa.me/${c.phone}?text=${encodeURIComponent("السلام عليكم")}`, target: "_blank", rel: "noopener", style: "display:block;padding:12px 14px;margin-top:8px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:inherit" },
+      el("b", { text: (c.kind === "staff" ? "👤 " : "🤖 ") + (c.name || "") }),
+      el("small", { text: c.role || (c.kind === "staff" ? "الموظف المسؤول" : "مساعد آلي"), style: "display:block;color:var(--muted)" })))
+  ]);
+}
+$("wafab").addEventListener("click", e => { e.preventDefault(); openContacts(); });
 function openAbout() {
   const wa = $("wafab");
   sheetBack("ℹحول المتجر", [
     el("p", { text: S.aboutText || TXT_DEFAULT.about, style: "white-space:pre-line;line-height:1.9" }),
-    el("button", { class: "pri", style: "width:100%", text: "تواصل معنا عبر واتساب", onclick: () => { if (wa && !wa.hidden) window.open(wa.href, "_blank"); else toast("واتساب المتجر غير متاح حالياً"); } }),
+    el("button", { class: "pri", style: "width:100%", text: "تواصل معنا عبر واتساب", onclick: openContacts }),
     el("button", { style: "width:100%;margin-top:6px", text: "★ تقييم المتجر", onclick: rateStore }),
     el("button", { style: "width:100%;margin-top:6px", text: "↗ مشاركة المتجر", onclick: () => { const u = location.origin + location.pathname; if (navigator.share) navigator.share({ title: S.storeName || "المتجر", url: u }).catch(() => {}); else navigator.clipboard?.writeText(u).then(() => toast("تم نسخ الرابط")); } }),
     el("p", { class: "muted", style: "text-align:center;margin-top:14px", text: `رقم إصدار الموقع: ${APP_VERSION}` })
@@ -1019,6 +1039,61 @@ function rateSheet(oid, o, type) {
 /* المنتجات */
 const normAr = t => (t || "").toString().toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
 const hitStr = (x, tq) => sMode === "starts" ? (x.startsWith(tq) || x.split(/\s+/).some(w => w.startsWith(tq))) : x.includes(tq);
+/*SEARCH-CORE-START*/
+const SEARCH_SYN = { "عطور": "عطر", "معطر": "عطر", "كريمات": "كريم", "مرطب": "كريم", "شمبو": "شامبو", "صبون": "صابون", "بخور": "بخور", "ادهان": "دهن", "زيوت": "زيت" };
+const sStem = w => { let x = w; if (x.length > 4 && x.startsWith("ال")) x = x.slice(2); if (x.length > 4 && /(ات|ون|ين)$/.test(x)) x = x.slice(0, -2); return x; };
+const sWords = t => normAr(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(sStem);
+const sTokens = q => sWords(q).map(w => SEARCH_SYN[w] || w);
+function editLe(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur[j] = v; if (v < best) best = v;
+    }
+    if (best > max) return false; prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+/* درجة تطابق كلمة واحدة مع كلمات نص: 4 مطابقة تامة، 3 بداية كلمة، 2 احتواء، 1 خطأ إملائي بسيط */
+function wordScore(tok, words, strict) {
+  let best = 0;
+  for (const w of words) {
+    if (w === tok) return 4;
+    if (w.startsWith(tok)) best = Math.max(best, 3);
+    else if (!strict && tok.length >= 3 && w.includes(tok)) best = Math.max(best, 2);
+    else if (!strict && tok.length >= 4 && best < 1 && editLe(tok, w.slice(0, tok.length), tok.length >= 7 ? 2 : 1)) best = 1;
+  }
+  return best;
+}
+/* name: اسم المنتج، extra: كلمات مفتاحية. كل كلمة في البحث يجب أن تتطابق (لا نتائج بعيدة). 0 = لا تطابق */
+function sScore(tokens, name, extra, strict) {
+  if (!tokens.length) return 0;
+  const nw = sWords(name), xw = extra ? sWords(extra) : [];
+  let total = 0;
+  for (const t of tokens) {
+    const a = wordScore(t, nw, strict), b = xw.length ? Math.min(2, wordScore(t, xw, strict)) : 0;
+    const s = Math.max(a, b); if (!s) return 0; total += a >= b ? s * 2 : s;
+  }
+  const phrase = normAr(name), q = tokens.join(" ");
+  if (phrase.startsWith(q)) total += 3; else if (phrase.includes(q)) total += 2;
+  return total;
+}
+function searchItems(items, q, strict) {
+  const tk = sTokens(q);
+  return items.map(it => {
+    let s = sScore(tk, it.name, it.n, strict);
+    for (const f of it.fl || []) s = Math.max(s, sScore(tk, f.name, "", strict));
+    return { it, s };
+  }).filter(x => x.s > 0).sort((a, b) => b.s - a.s).map(x => x.it);
+}
+function searchCats(cats, q, strict) {
+  const tk = sTokens(q);
+  return cats.map(c => ({ c, s: sScore(tk, c.name, "", strict) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 6).map(x => x.c);
+}
+/*SEARCH-CORE-END*/
 function matches(p) {
   if (S.careLive === false && typeOfCat(p.categoryId) === "care") return false;
   if (selCountry && (p.country || "") !== selCountry) return false;
@@ -1057,16 +1132,16 @@ function ensureIndex() {
 /* البحث في الفهرس الخفيف: نتائج جزئية تُفتح كاملة عند الضغط فقط */
 function searchIdx(term) {
   if (!sIdx) return [];
-  const tq = normAr(term);
+  const tk = sTokens(term), strict = sMode === "starts";
   return sIdx
     .filter(it => (!sType || it.t === sType) && (!sSub || it.c === sSub))
     .flatMap(it => {
       const base = { id: it.id, name: it.name, images: it.img ? [it.img] : [], minPrice: it.price, categoryId: it.c, featured: false, _partial: true };
-      const out = [];
-      if (hitStr(it.n, tq)) out.push(base);
-      (it.fl || []).forEach(f => { if (hitStr(normAr(f.name), tq)) out.push({ ...base, name: f.name, images: [f.img || it.img].filter(Boolean), minPrice: f.price ?? it.price, _parent: base, _flavor: f.name }); });
+      const out = [], s0 = sScore(tk, it.name, it.n, strict);
+      if (s0 > 0) out.push({ ...base, _s: s0 });
+      (it.fl || []).forEach(f => { const s1 = sScore(tk, f.name, "", strict); if (s1 > 0) out.push({ ...base, name: f.name, images: [f.img || it.img].filter(Boolean), minPrice: f.price ?? it.price, _parent: base, _flavor: f.name, _s: s1 }); });
       return out;
-    });
+    }).sort((a, b) => (b._s || 0) - (a._s || 0));
 }
 function flavorVirtual(p, f) {
   return { ...p, name: f.name, images: [f.image || (p.images || [])[0] || ""], minPrice: f.extraPrice > 0 ? f.extraPrice : p.minPrice, oldPrice: 0, badge: "", featured: false, keywords: "", _parent: p, _flavor: f.name };
@@ -1209,10 +1284,12 @@ const sug = $("sug"), byName = (a, b) => (a.name || "").localeCompare(b.name || 
 function showSug(v) {
   if (!v || normAr(v).length < 2) { sug.hidden = true; return; }
   ensureIndex();
-  const tq = normAr(v), seen = new Set();
-  const l = (sIdx || []).filter(it => hitStr(it.n, tq)).filter(it => seen.has(it.name) ? false : (seen.add(it.name), true)).slice(0, 8);
-  sug.replaceChildren(...(l.length
-    ? l.map(it => el("button", { type: "button", text: it.name, onclick: () => { $("q").value = it.name; term = it.name; sug.hidden = true; render(); } }))
+  const seen = new Set(), strict = sMode === "starts";
+  const l = searchItems(sIdx || [], v, strict).filter(it => seen.has(it.name) ? false : (seen.add(it.name), true)).slice(0, 8);
+  const cl = searchCats(cats, v, strict).slice(0, 3);
+  sug.replaceChildren(...(l.length || cl.length
+    ? [...cl.map(c => el("button", { type: "button", text: "📁 " + c.name, onclick: () => { sug.hidden = true; if (c.parentId) goList(c.parentId, c.id, ""); else goList(c.id, "", ""); } })),
+       ...l.map(it => el("button", { type: "button", text: it.name, onclick: () => { $("q").value = it.name; term = it.name; sug.hidden = true; render(); } }))]
     : [el("p", { class: "empty", style: "padding:12px", text: sIdx ? "لا توجد نتائج" : "جارٍ تحميل البحث..." })]));
   sug.hidden = false;
 }
@@ -1400,7 +1477,7 @@ function openVerify(after) {
   const msg = el("p", { style: "color:var(--muted);min-height:1.5em;margin:10px 0 0" });
   const go = el("button", { class: "pri", style: "width:100%;margin-top:12px", text: "تأكيد الرقم عبر واتساب" });
   const wa = el("a", { hidden: "", target: "_blank", rel: "noopener", text: "افتح واتساب ثم اضغط إرسال", style: "display:block;text-align:center;padding:12px;border-radius:12px;background:#25d366;color:#fff;font-weight:700;text-decoration:none;margin-top:12px" });
-  const ERR = { invalid_phone: "رقم الجوال غير صحيح، تأكد منه", bot_offline: "خدمة التأكيد غير متاحة حالياً، حاول بعد قليل", phone_taken: "هذا الرقم موثّق على حساب آخر، سجّل دخولك منه أو تواصل مع الدعم", rate_limited: "انتظر ثواني ثم حاول مرة أخرى", expired: "انتهت صلاحية الكود، اطلب كوداً جديداً" };
+  const ERR = { invalid_phone: "رقم الجوال غير صحيح، تأكد منه", bot_offline: "خدمة التأكيد غير متاحة حالياً، حاول بعد قليل", phone_taken: "هذا الرقم موثّق على حساب آخر، سجّل دخولك منه أو تواصل مع الدعم", rate_limited: "انتظر ثواني ثم حاول مرة أخرى", expired: "انتهت صلاحية الكود، اطلب كوداً جديداً", locked: "أُوقف الكود بعد محاولات خاطئة، اطلب كوداً جديداً" };
   const stop = () => { unsubs.forEach(u => u()); unsubs.length = 0; window._unsub = null; };
   window._unsub = stop;
   unsubs.push(onSnapshot(doc(db, "customers", me.id), s => { const d = s.data(); if (d?.phoneVerified && d.verifiedPhone && d.verifiedPhone === normPh(d.phone)) { me = { ...me, ...d }; stop(); toast("تم تأكيد رقمك"); close(); if (after) after(); } }, () => {}));
@@ -1499,13 +1576,41 @@ function heartBtn(p) {
   return b;
 }
 function locSheet(p) { const L = p.loc; open([el("h2", { text: "" + (L.branch || "مكان المنتج") }), el("div", { class: "locimg" }, img(L.big, "", 0), el("i", { style: `left:${L.x ?? 50}%;top:${L.y ?? 50}%` }), L.zoom ? (() => { const z = img(L.zoom, "zm"), x = L.x ?? 50, y = L.y ?? 50; z.style.left = x > 55 ? `calc(${x}% - 26% - 28px)` : `calc(${x}% + 28px)`; z.style.top = Math.max(2, Math.min(y - 12, 68)) + "%"; return z; })() : null), el("button", { class: "pri", text: "رجوع", style: "width:100%;margin-top:12px", onclick: () => openProduct(p) })]); }
+/* ===== إحصاءات يحسبها البوت من بيانات حقيقية: متوسط التقييم والمنتجات المرتبطة (قراءتان لكل زيارة) ===== */
+var insP = null;
+function loadInsights() {
+  return insP ||= Promise.all([getDoc(doc(db, "botInfo", "related")), getDoc(doc(db, "botInfo", "ratingStats"))])
+    .then(([a, b]) => ({ rel: a.data()?.map || {}, st: b.data() || {} })).catch(() => { insP = null; return { rel: {}, st: {} }; });
+}
+/* ===== ردود التعليقات (تُحمَّل عند الضغط فقط لتوفير القراءات) ===== */
+function repliesBlock(c) {
+  const list = el("div"), tg = el("button", { type: "button", text: "💬 الردود", style: "margin-top:6px;font-size:.85em" }); let open_ = false;
+  const draw = async () => {
+    list.replaceChildren(el("small", { text: "جارٍ التحميل..." }));
+    try {
+      const s = await getDocs(query(collection(db, "comments", c.id, "replies"), orderBy("createdAt")));
+      const rs = s.docs.map(d => ({ id: d.id, ...d.data() })), uid = auth.currentUser?.uid;
+      const inp = el("textarea", { placeholder: "اكتب ردك...", style: "min-height:50px" });
+      const send = el("button", { class: "pri", text: "إرسال الرد", style: "margin-top:6px", onclick: async () => {
+        const t = inp.value.trim(); if (!t) return;
+        try { await addDoc(collection(db, "comments", c.id, "replies"), { text: t.slice(0, 500), by: me.name || "عميل", role: "customer", uid, createdAt: serverTimestamp() }); draw(); } catch { toast("تعذر إرسال الرد"); }
+      } });
+      list.replaceChildren(...rs.map(r => el("div", { style: "margin:6px 12px 0 0;padding:6px 10px;border-radius:10px;background:var(--soft);font-size:.92em" },
+        el("b", { text: (r.role === "store" ? "🏪 " : "") + (r.by || "") }), el("div", { text: r.text }),
+        (r.role !== "store" && uid && r.uid === uid) ? el("button", { class: "danger", text: "حذف ردي", style: "font-size:.8em", onclick: async () => { if (!confirm("حذف ردك؟")) return; try { await deleteDoc(doc(db, "comments", c.id, "replies", r.id)); draw(); } catch { toast("تعذر الحذف"); } } }) : null)),
+        me ? el("div", { style: "margin-top:6px" }, inp, send) : el("small", { text: "سجّل دخولك لتردّ" }));
+    } catch { list.replaceChildren(el("small", { text: "تعذر تحميل الردود" })); }
+  };
+  tg.onclick = () => { open_ = !open_; if (open_) draw(); else list.replaceChildren(); };
+  return el("div", {}, tg, list);
+}
 async function commentsSheet(p) {
   const box = el("div", { text: "جارٍ التحميل..." }), inp = el("textarea", { placeholder: G("اكتب تعليقك...", "اكتبي تعليقك...") });
   const send = el("button", { class: "pri", text: "نشر", style: "width:100%;margin-top:8px", onclick: async () => { const t = inp.value.trim(); if (!t) return;
     try { await addDoc(collection(db, "comments"), { pid: p.id, pname: p.name, cid: me.id, phone: me.phone || "", name: me.name, gender: me.gender, avatar: me.avatar || "", text: t, createdAt: serverTimestamp() }); commentsSheet(p); } catch { toast("تعذر النشر"); } } });
   open([el("h2", { text: "التعليقات" }), box, me ? el("div", {}, inp, send) : el("button", { class: "pri", text: G("سجّل دخول لتعلّق", "سجّلي دخول لتعلّقي"), style: "width:100%", onclick: () => authSheet(() => commentsSheet(p)) }), el("button", { text: "رجوع", style: "width:100%;margin-top:8px", onclick: () => openProduct(p) })]);
   try { const s = await getDocs(query(collection(db, "comments"), where("pid", "==", p.id))); const l = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-    box.replaceChildren(...(l.length ? l.map(c => el("div", { class: "cm" }, el("b", {}, avBadge(c.avatar), " " + c.name), el("div", { text: c.text }), (c.cid === me?.id || (!c.cid && me && c.name === me.name)) ? el("button", { class: "danger", style: "margin-top:6px", text: "حذف تعليقي", onclick: async () => { if (!confirm("حذف تعليقك؟")) return; try { await deleteDoc(doc(db, "comments", c.id)); commentsSheet(p); } catch (e) { toast("تعذر الحذف: " + (e.code || e.message)); } } }) : null, c.reply ? el("div", { text: "↩رد المتجر: " + c.reply, style: "color:var(--accent);font-size:.9em" }) : null)) : [el("small", { text: "لا توجد تعليقات بعد" })])); } catch { box.textContent = "تعذر التحميل"; }
+    box.replaceChildren(...(l.length ? l.map(c => el("div", { class: "cm" }, el("b", {}, avBadge(c.avatar), " " + c.name), el("div", { text: c.text }), (c.cid === me?.id || (!c.cid && me && c.name === me.name)) ? el("button", { class: "danger", style: "margin-top:6px", text: "حذف تعليقي", onclick: async () => { if (!confirm("حذف تعليقك؟")) return; try { await deleteDoc(doc(db, "comments", c.id)); commentsSheet(p); } catch (e) { toast("تعذر الحذف: " + (e.code || e.message)); } } }) : null, c.reply ? el("div", { text: "↩رد المتجر: " + c.reply, style: "color:var(--accent);font-size:.9em" }) : null, repliesBlock(c))) : [el("small", { text: "لا توجد تعليقات بعد" })])); } catch { box.textContent = "تعذر التحميل"; }
 }
 function feedback(col, title, ph, thanks) {
   const t = el("textarea", { placeholder: ph });
@@ -1524,9 +1629,7 @@ function suggestProduct(name) {
 }
 function searchRows(term) {
   if (!sIdx) return [];
-  const tq = normAr(term);
-  return sIdx.filter(it => (!sType || it.t === sType) && (!sSub || it.c === sSub))
-    .filter(it => hitStr(it.n, tq) || (it.fl || []).some(f => hitStr(normAr(f.name), tq)));
+  return searchItems(sIdx.filter(it => (!sType || it.t === sType) && (!sSub || it.c === sSub)), term, sMode === "starts");
 }
 function flavorBar(it) {
   const fl = it.fl || []; if (!fl.length) return null;
@@ -1550,8 +1653,9 @@ function searchSheet(initial = "") {
   const draw = () => {
     const v = q.value.trim();
     if (normAr(v).length < 2) { res.replaceChildren(el("p", { class: "empty", text: "اكتب حرفين على الأقل" })); return; }
-    const hits = searchRows(v);
-    res.replaceChildren(...(hits.length ? hits.slice(0, 40).map(searchRow) : [el("div", { style: "text-align:center" }, el("p", { text: sIdx ? "ما لقينا «" + v + "»" : "جارٍ تحميل البحث..." }), el("button", { class: "pri", text: "تقترح علينا توفيره؟", onclick: () => suggestProduct(v) }))]));
+    const hits = searchRows(v), cl = searchCats(cats, v, sMode === "starts");
+    const chips = cl.length ? [el("div", { class: "opts", style: "margin:6px 0 10px" }, ...cl.map(c => el("button", { class: "opt", text: "📁 " + c.name, onclick: () => { close(); if (c.parentId) goList(c.parentId, c.id, ""); else goList(c.id, "", ""); } })))] : [];
+    res.replaceChildren(...chips, ...(hits.length ? hits.slice(0, 40).map(searchRow) : [el("div", { style: "text-align:center" }, el("p", { text: sIdx ? "ما لقينا «" + v + "»" : "جارٍ تحميل البحث..." }), el("button", { class: "pri", text: "تقترح علينا توفيره؟", onclick: () => suggestProduct(v) }))]));
   };
   q.oninput = () => { clearTimeout(t); t = setTimeout(draw, 120); };
   openPage([el("div", { style: "display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:6px 0;z-index:2" }, q, el("button", { text: "إغلاق", onclick: close })), res]);
@@ -1728,7 +1832,14 @@ function openProduct(p) {
   };
   const main = img(p.images?.[0], "pv", 800);
   const thumbs = el("div", { class: "th" }, ...(p.images || []).map((u, i) => { const t = img(u, i ? "" : "on", 120); t.onclick = () => { main.src = /^https?:\/\//.test(u) ? fast(u, 800) : u; thumbs.querySelectorAll("img").forEach(x => x.classList.remove("on")); t.classList.add("on"); }; return t; }));
-  const priceEl = el("div", { class: "price" }), qtyEl = el("b", { text: "1" }), addBtn = el("button", { class: "pri stick", style: "width:100%;margin-top:14px" });
+  const priceEl = el("div", { class: "price" }), qtyEl = el("b", { text: "1" }), addBtn = el("button", { class: "pri stick", style: "width:100%;margin-top:14px" }),
+    notifyBtn = el("button", { hidden: true, text: "🔔 أعلمني عند التوفر", style: "width:100%;margin-top:8px", onclick: async () => {
+      if (!me || me.new) { authSheet(); return; }
+      if (!isVerified()) { openVerify(); return; }
+      if (me.settings?.notif?.stock === false) { toast("إشعارات التوفر مكتومة، فعّلها من قسم الإشعارات"); return; }
+      try { await setDoc(doc(db, "stockAlerts", `${p.id}_${me.id}`), { pid: p.id, pname: p.name, uid: me.id, phone: me.phone || "", createdAt: serverTimestamp() }); notifyBtn.textContent = "✓ سجّلنا طلبك، نعلمك أول ما يتوفر"; notifyBtn.disabled = true; }
+      catch { toast("تعذر تسجيل الطلب (ربما سجّلته مسبقاً)"); }
+    } });
   const refresh = () => {
     const total = lines().reduce((s, l) => s + l.unit * l.qty, 0);
     priceEl.textContent = money(total); qtyEl.textContent = qty;
@@ -1736,6 +1847,7 @@ function openProduct(p) {
     const needAmt = isScale() && !(scaleAmt > 0);
     addBtn.disabled = out || needAmt;
     addBtn.textContent = out ? "غير متوفر" : needAmt ? "اكتب المبلغ أولاً" : "أضف إلى السلة";
+    notifyBtn.hidden = !out;
   };
   const optRow = (arr, get, set, lbl, dis) => { const wrap = el("div", { class: "opts" }); const draw = () => wrap.replaceChildren(...arr.map(o => el("button", { type: "button", class: "opt" + (get() === o ? " on" : ""), disabled: dis?.(o), text: lbl(o), onclick: () => { set(o); draw(); refresh(); } }))); draw(); return wrap; };
   main.style.cursor = "zoom-in";
@@ -1783,7 +1895,19 @@ function openProduct(p) {
     });
     saveCart(); toast("تمت الإضافة للسلة ✓"); close();
   };
-  nodes.push(addBtn, el("button", { text: "مشاركة المنتج", style: "width:100%;margin-top:8px", onclick: () => { const u = location.origin + location.pathname + "#p=" + p.id; if (navigator.share) navigator.share({ title: p.name, url: u }).catch(() => {}); else navigator.clipboard?.writeText(u).then(() => toast("تم نسخ الرابط")); } }), el("button", { text: "إغلاق", style: "width:100%;margin-top:8px", onclick: close }));
+  nodes.push(addBtn, notifyBtn, el("button", { text: "مشاركة المنتج", style: "width:100%;margin-top:8px", onclick: () => { const u = location.origin + location.pathname + "#p=" + p.id; if (navigator.share) navigator.share({ title: p.name, url: u }).catch(() => {}); else navigator.clipboard?.writeText(u).then(() => toast("تم نسخ الرابط")); } }), el("button", { text: "إغلاق", style: "width:100%;margin-top:8px", onclick: close }));
+  const ratEl = el("div", { style: "color:var(--accent);font-size:.95em;margin:2px 0" }), relEl = el("div", { style: "margin-top:12px" });
+  nodes.splice(nodes.indexOf(priceEl) + 1, 0, ratEl); nodes.splice(nodes.indexOf(addBtn), 0, relEl);
+  loadInsights().then(({ rel, st }) => {
+    const rs = st.products?.[p.id]; if (rs) ratEl.textContent = `★ ${rs.avg} من 5 (${rs.n} تقييم)`;
+    const ids = (rel[p.id] || []).slice(0, 4); if (!ids.length) return;
+    ensureIndex();
+    (sIdxP || Promise.resolve()).then(() => {
+      const items = ids.map(id => (sIdx || []).find(x => x.id === id)).filter(Boolean); if (!items.length) return;
+      relEl.replaceChildren(el("b", { text: "اشتراه عملاء معه" }), el("div", { style: "display:flex;gap:10px;overflow-x:auto;padding:8px 0" }, ...items.map(it =>
+        el("div", { style: "min-width:92px;max-width:92px;text-align:center;cursor:pointer;font-size:.8em", onclick: () => openProduct({ id: it.id, name: it.name, images: it.img ? [it.img] : [], minPrice: it.price, _partial: true }) }, img(it.img, "", 128), el("div", { text: it.name })))));
+    });
+  });
   refresh(); openPage(nodes);
   if (p.images?.[0]) Object.assign($("ov").style, { backgroundImage: `linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),url("${p.images[0]}")`, backgroundSize: "cover", backgroundPosition: "center" });
 }
