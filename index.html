@@ -355,6 +355,7 @@ details.box summary{cursor:pointer;font-weight:700}
 <div id="ov" class="ov" hidden><div class="sheet" id="sheet"></div></div>
 
 <script type="module">
+import { catalogCacheUsable } from "./cache-core.mjs";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { initializeApp as initApp2 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut, updatePassword, sendPasswordResetEmail, deleteUser } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
@@ -507,7 +508,7 @@ getDoc(doc(db, "botInfo", "status")).then(x => { BOT = x.data() || {}; }).catch(
 async function fetchCatalog() {
   const [sSnap, cSnap] = await Promise.all([getDoc(doc(db, "settings", "store")), getDocs(collection(db, "categories"))]);
   const raw = { s: sSnap.data() || {}, c: cSnap.docs.map(d => ({ id: d.id, ...d.data() })) };
-  raw.t = Date.now();
+  raw.t = Date.now(); raw.v = raw.s.catalogVersion;   // إصدار الكتالوج وقت الحفظ
   try { localStorage.setItem("catalogV2", JSON.stringify(raw)); } catch {}
   return raw;
 }
@@ -522,8 +523,11 @@ async function init() {
   $("list").append(...Array.from({ length: 6 }, () => el("div", { class: "sk" })));
   let cached = null; try { cached = JSON.parse(localStorage.getItem("catalogV2")); } catch {}
   let fresh;
-  if (cached?.c?.length && Date.now() - (cached.t || 0) < 3600e3) { applyCatalog(cached); fresh = null; }
-  else if (cached?.c?.length) { applyCatalog(cached); fresh = fetchCatalog().catch(() => null); }
+  if (cached?.c?.length) {
+    // عرض فوري من الكاش، ثم قراءة إصدار واحدة فقط: إن تغيّر الإصدار يُجلب الكتالوج من جديد
+    applyCatalog(cached);
+    fresh = getDoc(doc(db, "settings", "store")).then(x => catalogCacheUsable(cached, x.data()?.catalogVersion) ? null : fetchCatalog()).catch(() => null);
+  }
   else {
     try { applyCatalog(await fetchCatalog()); }
     catch (e) { $("list").replaceChildren(el("p", { class: "empty", text: "تعذر تحميل المتجر: " + e.message })); return; }
@@ -813,7 +817,7 @@ function loadContacts() {
 }
 async function openContacts() {
   const list = await loadContacts(), def = $("wafab");
-  if (!list.length) { if (def && def.href && !def.hidden) window.location.href = def.href; else toast("التواصل غير متاح حالياً"); return; }
+  if (!list.length) { sheetBack("📞 تواصل معنا", [el("p", { class: "muted", text: "أرقام التواصل غير متاحة حالياً، حاول بعد قليل." })]); return; }  // لا توجيه مباشر لواتساب
   sheetBack("📞 تواصل معنا", [
     el("p", { class: "muted", text: "اختر الرقم المناسب وسيفتح واتساب" }),
     ...list.map(c => el("a", { href: `https://wa.me/${c.phone}?text=${encodeURIComponent("السلام عليكم")}`, target: "_blank", rel: "noopener", style: "display:block;padding:12px 14px;margin-top:8px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:inherit" },
@@ -1014,24 +1018,38 @@ const soldOk = d => (d.data().at?.toMillis?.() || 0) > hotResetMs;
 function ratingRow(oid, o) {
   if (o.status !== "done") return [];
   const b = [];
-  if (!o.ratedProduct) b.push(el("button", { style: "flex:1", text: "★ قيّم المنتج", onclick: () => rateSheet(oid, o, "product") }));
+  b.push(el("button", { style: "flex:1", text: "★ قيّم المنتجات", onclick: () => productPicker(oid, o) }));
   if (!o.ratedCourier && o.courier) b.push(el("button", { style: "flex:1", text: "قيّم المندوب", onclick: () => rateSheet(oid, o, "courier") }));
   return b.length ? [el("div", { style: "display:flex;gap:6px;margin:-2px 0 10px" }, ...b)] : [];
 }
-function rateSheet(oid, o, type) {
+/* تقييم كل منتج على حدة داخل الطلب المسلَّم */
+function productPicker(oid, o) {
+  const items = (o.items || []).filter(i => pidOfItem(i));
+  open([el("h2", { text: "★ قيّم المنتجات" }), el("p", { text: "قيّم كل منتج على حدة", style: "color:var(--muted)" }),
+    ...items.map(i => el("button", { class: "pri", style: "width:100%;margin-top:6px", text: i.name || "منتج", onclick: () => rateSheet(oid, o, "product", i) })),
+    el("button", { text: "إغلاق", style: "width:100%;margin-top:8px", onclick: () => openMyOrders() })]);
+}
+function pidOfItem(i) { return String(i?.pid || i?.productId || i?.id || ""); }
+function rateSheet(oid, o, type, item) {
   let stars = 5;
   const txt = el("textarea", { placeholder: "اكتب رأيك (اختياري)" });
   const sb = [1, 2, 3, 4, 5].map(n => el("button", { type: "button", class: "opt" + (n === 5 ? " on" : ""), text: "★".repeat(n), onclick: () => { stars = n; sb.forEach((b, i) => b.classList.toggle("on", i < n)); } }));
   open([el("h2", { text: type === "product" ? "★ قيّم المنتج" : "قيّم المندوب" }),
-    el("p", { text: type === "product" ? (o.items || []).map(i => i.name).join("،") : (o.courier || ""), style: "color:var(--muted)" }),
+    el("p", { text: type === "product" ? (item?.name || "") : (o.courier || ""), style: "color:var(--muted)" }),
     el("div", { class: "opts" }, ...sb), txt,
     el("button", { class: "pri", text: "إرسال التقييم", style: "width:100%;margin-top:12px", onclick: async () => {
       try {
-        await addDoc(collection(db, "ratings"), { orderId: oid, type, stars, text: txt.value.trim(), name: me?.name || o.customerName || "زبون", phone: me?.phone || o.phone || "", items: (o.items || []).map(i => i.name).join("،"), courier: o.courier || "", ...(o.courierUid ? { courierUid: o.courierUid } : {}), createdAt: serverTimestamp() });
-        await updateDoc(doc(db, "orders", oid), type === "product" ? { ratedProduct: true } : { ratedCourier: true });
-        if (type === "product") o.ratedProduct = true; else o.ratedCourier = true;
+        const who = { name: me?.name || o.customerName || "زبون", phone: me?.phone || o.phone || "", createdAt: serverTimestamp() };
+        if (type === "product") {
+          // معرّف ثابت (رقم_الطلب_رقم_المنتج): تقييم واحد لكل منتج، والتكرار يرفضه الخادم
+          const pid = pidOfItem(item);
+          await setDoc(doc(db, "ratings", `${oid}_${pid}`), { orderId: oid, type, productId: pid, stars, text: txt.value.trim(), items: item?.name || "", ...who });
+        } else {
+          await addDoc(collection(db, "ratings"), { orderId: oid, type, stars, text: txt.value.trim(), items: (o.items || []).map(i => i.name).join("،"), courier: o.courier || "", ...(o.courierUid ? { courierUid: o.courierUid } : {}), ...who });
+          await updateDoc(doc(db, "orders", oid), { ratedCourier: true }); o.ratedCourier = true;
+        }
         toast("شكراً لتقييمك ✓"); openMyOrders();
-      } catch (e) { toast("تعذر الإرسال، حاول لاحقاً"); }
+      } catch (e) { toast(e?.code === "permission-denied" ? "قيّمت هذا المنتج مسبقاً" : "تعذر الإرسال، حاول لاحقاً"); }
     } }),
     el("button", { text: "إلغاء", style: "width:100%;margin-top:8px", onclick: () => openMyOrders() })]);
 }
@@ -1341,7 +1359,7 @@ const ST_ALL = { new: "🆕 تم استلام الطلب", preparing: "قيد ا
 
 /* تتبع الطلب (للعميل) */
 const STEPS = [["new", "🆕", "استلمنا طلبك"], ["buying", "", "نجهّزه"], ["bought", "", "تم الشراء"], ["delivering", "", "في الطريق"], ["done", "", "وصل"]];
-const MSG = { new: "وصلنا طلبك وننتظر تأكيده", buying: "جاري تجهيز طلبك", preparing: "جاري تجهيز طلبك", bought: "تم شراء طلبك وسيخرج قريباً", delivering: "مندوبنا في الطريق إليك", done: "وصل طلبك، بالعافية", cancelled: "تم إلغاء الطلب" };
+const MSG = { failed: "تعذّر تسليم طلبك، سنتواصل معك قريباً لترتيب موعد آخر", new: "وصلنا طلبك وننتظر تأكيده", buying: "جاري تجهيز طلبك", preparing: "جاري تجهيز طلبك", bought: "تم شراء طلبك وسيخرج قريباً", delivering: "مندوبنا في الطريق إليك", done: "وصل طلبك، بالعافية", cancelled: "تم إلغاء الطلب" };
 const agoAr = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 6e4)); return m < 1 ? "الآن" : m < 60 ? `منذ ${m} دقيقة` : m < 1440 ? `منذ ${Math.floor(m / 60)} ساعة` : `منذ ${Math.floor(m / 1440)} يوم`; };
 const linkBtn = (href, text, bg) => el("a", { href, target: "_blank", rel: "noopener", text, style: `display:block;text-align:center;padding:10px;border-radius:12px;text-decoration:none;margin-top:8px;${bg ? `background:${bg};color:#fff;font-weight:700` : "border:1px solid var(--line);color:inherit"}` });
 /* بطاقة المندوب: المواصفات يكتبها البوت داخل الطلب */
@@ -1374,7 +1392,7 @@ function trackView(id) {
     const st = o.status === "preparing" ? "buying" : o.status, idx = STEPS.findIndex(s => s[0] === st);
     const n = [el("h2", { text: "تتبع طلبك" }), el("div", { class: "stbox", text: MSG[o.status] || ST_ALL[o.status] || o.status })];
     if (o.status !== "cancelled") n.push(el("div", { class: "tl" }, ...STEPS.map(([k, ic, t], i) => el("div", { class: "s" + (i <= idx ? " on" : "") + (i === idx && k !== "done" ? " cur" : "") }, el("i", { text: ic }), t))));
-    const t0 = (o.createdAt?.seconds || 0) * 1000, closed = ["done", "cancelled"].includes(o.status);
+    const t0 = (o.createdAt?.seconds || 0) * 1000, closed = ["done", "cancelled", "failed"].includes(o.status);
     paintCode(closed); if (!closed) n.push(codeBox);
     if (t0) n.push(el("p", { class: "muted", text: "تم الطلب" + agoAr(t0) }));
     if (S.etaText && !closed) n.push(el("p", { class: "muted", text: "⏳ " + S.etaText }));
