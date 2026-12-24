@@ -312,6 +312,7 @@ details.box summary{cursor:pointer;font-weight:700}
 .relc img{width:90px;height:90px;object-fit:cover;border-radius:10px}.relc b{color:var(--accent)}
 .psec{margin-top:14px;border-top:1px solid var(--line);padding-top:8px;scroll-margin-top:12px}.psec h4{margin:0 0 4px;color:var(--accent)}
 .fold{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fold.open{white-space:pre-line;overflow:visible}
+.origin{margin:0 0 4px}
 button.more{border:0;background:none;padding:4px 0;color:var(--accent)}
 .vbtn{display:block;text-align:center;padding:12px;border-radius:12px;margin-top:12px;background:var(--accent);color:#fff;font-weight:700;text-decoration:none}
 .addbar{position:sticky;bottom:-20px;margin:14px -20px -20px;padding:10px 20px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);display:flex;gap:12px;align-items:center;z-index:6}
@@ -1946,7 +1947,9 @@ function openProduct(p) {
   const priceEl = el("div", { class: "price" }), cpnEl = el("div", { class: "cpnnote", hidden: "" });
 
   /* ٣) أزرار التنقل */
-  const desc = p.description ? foldable("الوصف", p.description) : null;
+  const desc = p.description || p.country ? foldable("الوصف", p.description || "") : null;
+  if (desc && p.country) desc.node.querySelector("h4").after(el("div", { class: "origin" }, "بلد المنشأ: ", el("b", { text: p.country })));
+  if (desc && !p.description) desc.node.querySelectorAll(".fold,.more").forEach(x => x.remove());
   const usage = p.usage ? foldable("طريقة الاستخدام", p.usage) : null;
   const nav = el("div", { class: "pnav" },
     desc ? el("button", { type: "button", text: "الوصف", onclick: desc.show }) : null,
