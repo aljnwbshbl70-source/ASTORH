@@ -383,7 +383,7 @@ import { catalogCacheUsable } from "./cache-core.mjs";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { initializeApp as initApp2 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut, updatePassword, sendPasswordResetEmail, deleteUser } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, addDoc, doc, getDoc, getDocs, updateDoc, setDoc, query, where, orderBy, limit, onSnapshot, serverTimestamp, increment, arrayUnion, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, addDoc, doc, getDoc, getDocs, updateDoc, setDoc, query, where, orderBy, limit, startAfter, onSnapshot, serverTimestamp, increment, arrayUnion, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 // ملف واحد فيه القاعدتان + اختيار القاعدة الشغّالة. كل الصفحات (index/store/admin/courier) تستورده.
 // القاعدتان نسخة طبق الأصل (البوت ينسخ من الأساسية للاحتياطية).
 const PRIMARY = {
@@ -1015,7 +1015,7 @@ document.querySelectorAll("[data-hb]").forEach(b => b.onclick = () => {
 $("sType").onchange = () => { sType = $("sType").value; render(); };
 $("sSub").onchange = () => { sSub = $("sSub").value; render(); };
 $("sMode").onchange = () => { sMode = $("sMode").value; render(); };
-$("catMoreBtn").onclick = () => { const k = selSub || selCat; catLimit[k] = (catLimit[k] || 30) + 30; catLoaded[k] = 0; ensureCat(k); };
+$("catMoreBtn").onclick = () => ensureCat(selSub || selCat, false, true);
 
 /* ===== تلميحات أول زيارة ===== */
 function waTipShow() {
@@ -1083,10 +1083,14 @@ function rateSheet(oid, o, type, item) {
 const normAr = t => (t || "").toString().toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
 const hitStr = (x, tq) => sMode === "starts" ? (x.startsWith(tq) || x.split(/\s+/).some(w => w.startsWith(tq))) : x.includes(tq);
 /*SEARCH-CORE-START*/
-const SEARCH_SYN = { "عطور": "عطر", "معطر": "عطر", "كريمات": "كريم", "مرطب": "كريم", "شمبو": "شامبو", "صبون": "صابون", "بخور": "بخور", "ادهان": "دهن", "زيوت": "زيت" };
+const SEARCH_SYN = { "عطور": "عطر", "معطر": "عطر", "برفان": "عطر", "بارفان": "عطر", "كريمات": "كريم", "مرطب": "كريم", "شمبو": "شامبو", "شامبوه": "شامبو", "صبون": "صابون", "صابونيه": "صابون", "ادهان": "دهن", "زيوت": "زيت",
+  "حبهان": "هيل", "هال": "هيل", "جنزبيل": "زنجبيل", "دارس": "قرفه", "دارص": "قرفه", "مسمار": "قرنفل", "قزحه": "حبه", "شومر": "شمر", "سنوت": "شمر", "كسبره": "كزبره", "نعنع": "نعناع",
+  "كاموميل": "بابونج", "مرميه": "ميرميه", "مريميه": "ميرميه", "روزماري": "اكليل", "كندر": "لبان", "مستكا": "مستكه", "مصطكي": "مستكه", "حناء": "حنه", "حنا": "حنه", "بن": "قهوه",
+  "توابل": "بهار", "عشب": "اعشاب", "تمور": "تمر", "كوندشنر": "بلسم", "مكيف": "بلسم", "سيرم": "سيروم", "منظف": "غسول", "قناع": "ماسك", "مقشر": "سكراب",
+  "فاونديشن": "اساس", "باودر": "بودره", "ماسكارا": "مسكرا", "ايلينر": "ايلاينر", "منكير": "مناكير", "حمره": "روج", "كحله": "كحل", "ميكاب": "مكياج", "سشوار": "استشوار", "ستريتنر": "مكواه" };
 const sStem = w => { let x = w; if (x.length > 4 && x.startsWith("ال")) x = x.slice(2); if (x.length > 4 && /(ات|ون|ين)$/.test(x)) x = x.slice(0, -2); return x; };
-const sWords = t => normAr(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(sStem);
-const sTokens = q => sWords(q).map(w => SEARCH_SYN[w] || w);
+const sWords = t => normAr(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(sStem).map(w => SEARCH_SYN[w] || w);   // المرادف يُطبَّق على البحث واسم المنتج معاً (هيل = حبهان أياً كان المكتوب)
+const sTokens = q => sWords(q);
 function editLe(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return false;
   let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -1157,7 +1161,7 @@ function priceLabel(p) {
 function card(p) {
   const out = p.status === "soldout";
   return el("div", { class: "pc", onclick: () => openProduct(p) },
-    img(p.cover || p.images?.[0]),
+    img(p.thumb || p.cover || p.images?.[0]),
     out ? null : el("button", { class: "qa", text: "+", "aria-label": "إضافة", onclick: e => { e.stopPropagation(); quickAdd(p); } }),
     out ? el("span", { class: "tag out", text: "نافد" }) : hotIds().includes(p.id) ? el("span", { class: "tag", text: "الأكثر طلباً" }) : p.badge ? el("span", { class: "tag", text: p.badge }) : p.featured ? el("span", { class: "tag", text: "مميز" }) : null,
     el("div", { class: "b" }, el("p", { class: "n", text: p.name }), el("div", { class: "c", text: p.categoryName || "" }), el("div", { class: "p" }, p.oldPrice > p.minPrice ? el("s", { text: money(p.oldPrice) + " ", style: "color:var(--muted);font-size:.7em" }) : null, priceLabel(p)), couponBadge(p)));
@@ -1173,8 +1177,12 @@ const INDEX_CONFIG = { apiKey: "AIzaSyDYVMf8jQEA6QEX6Qpuiw5LJOz3HbVdMRk", authDo
 const idxDb = getFirestore(initializeApp(INDEX_CONFIG, "index"));
 function ensureIndex() {
   if (sIdx || sIdxP) return;
+  // فهرس البحث محفوظ محلياً ولا يُقرأ من جديد إلا إذا تغيّر إصدار الكتالوج
+  try { const c = JSON.parse(localStorage.getItem("sIdxV1")); if (c?.items?.length && S.catalogVersion != null && c.v === S.catalogVersion) { sIdx = c.items; return; } } catch {}
   sIdxP = getDocs(collection(idxDb, "catalogIndex"))
-    .then(snap => { sIdx = snap.docs.flatMap(d => d.data().items || []); render(); })
+    .then(snap => { sIdx = snap.docs.flatMap(d => d.data().items || []);
+      try { if (S.catalogVersion != null) localStorage.setItem("sIdxV1", JSON.stringify({ v: S.catalogVersion, items: sIdx })); } catch {}
+      render(); })
     .catch(() => { sIdxP = null; });
 }
 /* البحث في الفهرس الخفيف: نتائج جزئية تُفتح كاملة عند الضغط فقط */
@@ -1184,7 +1192,7 @@ function searchIdx(term) {
   return sIdx
     .filter(it => (!sType || it.t === sType) && (!sSub || it.c === sSub))
     .flatMap(it => {
-      const base = { id: it.id, name: it.name, images: it.img ? [it.img] : [], minPrice: it.price, categoryId: it.c, featured: false, _partial: true };
+      const base = { id: it.id, name: it.name, images: (it.thumb || it.img) ? [it.thumb || it.img] : [], minPrice: it.price, categoryId: it.c, featured: false, _partial: true };
       const out = [], s0 = sScore(tk, it.name, it.n, strict);
       if (s0 > 0) out.push({ ...base, _s: s0 });
       (it.fl || []).forEach(f => { const s1 = sScore(tk, f.name, "", strict); if (s1 > 0) out.push({ ...base, name: f.name, images: [f.img || it.img].filter(Boolean), minPrice: f.price ?? it.price, _parent: base, _flavor: f.name, _s: s1 }); });
@@ -1203,8 +1211,8 @@ function fillSubSelect() {
   $("sSub").replaceChildren(new Option("كل الأقسام الفرعية", ""), ...subs.map(c => { const pr = cats.find(x => x.id === c.parentId); return new Option(`${pr ? pr.name + " › " : ""}${c.name}`, c.id); }));
   $("sSub").value = sSub;
 }
-let allLoaded = false, allP = null;
-const catLoaded = {}, catLimit = {}, catErr = {}, hotPend = {};
+let allLoaded = false;
+const catLoaded = {}, catCursor = {}, catHasMore = {}, catErr = {}, hotPend = {};
 const subsOf = id => catsAll.filter(c => c.parentId === id).sort(byCatOrder);
 const inSubTiles = () => view === "home" && !term && !!selCat && !selSub && subsOf(selCat).length > 0;
 const catIdsOf = id => [id, ...cats.filter(c => c.parentId === id).map(c => c.id)];
@@ -1213,21 +1221,44 @@ function mergeProducts(docs) {
   docs.forEach(d => { const o = { id: d.id, ...d.data() }; if (o.status !== "hidden") m.set(o.id, o); else m.delete(o.id); });
   prods = [...m.values()];
 }
-async function ensureCat(id, only = false) {
-  if (allLoaded || catLoaded[id]) return;
-  catLoaded[id] = 1; catErr[id] = false;
-  const ids = only ? [id] : catIdsOf(id), lim = catLimit[id] || 30, parts = [];
+async function ensureCat(id, only = false, more = false) {
+  if (allLoaded) return;
+  const ck = id + (only ? "|o" : "");
+  if (more ? !catHasMore[ck] : catLoaded[ck]) return;
+  catLoaded[ck] = 1; catErr[id] = false;
+  const ids = only ? [id] : catIdsOf(id), parts = [];
   for (let i = 0; i < ids.length; i += 10) parts.push(ids.slice(i, i + 10));
   try {
-    const snaps = await Promise.all(parts.map(b => getDocs(query(collection(db, "products"), where("categoryId", "in", b), limit(lim)))));
+    const snaps = await Promise.all(parts.map((b, i) => getDocs(query(collection(db, "products"), where("categoryId", "in", b),
+      ...(more && catCursor[ck]?.[i] ? [startAfter(catCursor[ck][i])] : []), limit(30)))));
     mergeProducts(snaps.flatMap(x => x.docs));
-    catLoaded[id] = 2;
-  } catch (e) { catErr[id] = true; }   // لا إعادة تلقائية: زر «إعادة المحاولة»
+    catCursor[ck] = snaps.map((x, i) => x.docs[x.docs.length - 1] || catCursor[ck]?.[i] || null);
+    catHasMore[ck] = snaps.some(x => x.docs.length === 30);
+    catLoaded[ck] = 2;
+  } catch (e) { catErr[id] = true; catLoaded[ck] = 2; }   // لا إعادة تلقائية (وإلا حلقة): زر «إعادة المحاولة»/«المزيد»
   render();
 }
-function ensureAll() {
-  if (allLoaded || allP) return;
-  allP = getDocs(collection(db, "products")).then(x => { mergeProducts(x.docs); allLoaded = true; render(); }).catch(() => { allP = null; });
+/* العروض/جديدنا/المفضلة/البلد/النوع: استعلام محدود لكل عرض بدل قراءة كل المنتجات (~7748 قراءة كانت تخنق الحصة) */
+const scopedDone = {};
+function ensureScoped() {
+  if (allLoaded) return;
+  const key = view !== "home" ? view : selCountry ? "country:" + selCountry : "type:" + selType;
+  if (scopedDone[key]) return; scopedDone[key] = 1;
+  const col = collection(db, "products"); let qs = [];
+  if (view === "offers") qs = [query(col, where("offer", "==", true), limit(60))];
+  else if (view === "new") qs = [query(col, orderBy("createdAt", "desc"), limit(24))];
+  else if (view === "fav") {
+    const ids = favs().filter(id => !prods.some(p => p.id === id));
+    if (ids.length) Promise.all(ids.map(id => getDoc(doc(db, "products", id)).catch(() => null)))
+      .then(ds => { mergeProducts(ds.filter(d => d && d.exists())); render(); });
+    return;
+  }
+  else if (selCountry) qs = [query(col, where("country", "==", selCountry), limit(60))];
+  else if (selType) { const ids = cats.filter(c => typeOfCat(c.id) === selType).map(c => c.id);
+    for (let i = 0; i < ids.length; i += 10) qs.push(query(col, where("categoryId", "in", ids.slice(i, i + 10)), limit(30))); }
+  else return;   // عروض أخرى (sug) لا تحتاج قراءة شاملة
+  Promise.all(qs.map(q => getDocs(q).catch(() => null)))
+    .then(snaps => { mergeProducts(snaps.filter(Boolean).flatMap(x => x.docs)); render(); });
 }
 async function loadFeatured() {
   try { const x = await getDocs(query(collection(db, "products"), where("featured", "==", true), limit(12))); mergeProducts(x.docs); render(); } catch (e) {}
@@ -1282,10 +1313,10 @@ function render() {
   $("catBar").hidden = browse || view !== "home";
   if (term) ensureIndex();
   const key = selSub || selCat;
-  if (view !== "home" || selCountry || selType) ensureAll();
+  if (view !== "home" || selCountry || selType) ensureScoped();
   else if (key && !term) ensureCat(key, subTiles);   // في صفحة الأقسام الفرعية نقرأ منتجات القسم نفسه فقط
   hydrateHot();
-  const more = !!key && !term && !subTiles && !allLoaded && catLoaded[key] === 2 && prods.filter(p => p.categoryId === key || (!selSub && catIdsOf(key).includes(p.categoryId))).length >= (catLimit[key] || 30);
+  const more = !!key && !term && !subTiles && !allLoaded && catLoaded[key] === 2 && catHasMore[key];
   $("catMore").hidden = !more;
   if (browse || subTiles) renderTiles(); else $("tiles").replaceChildren();
   if (!browse) renderCatBar();
@@ -1311,8 +1342,8 @@ function renderProducts() {
   if (subTiles) { $("list").hidden = !list.length; $("allT").textContent = "منتجات القسم"; }
   const key = [view, selCat, selSub, selType, selCountry, term, $("sort").value].join("|");
   if (key !== _listKey) { _listKey = key; _shown = PAGE; }
-  if (!list.length && ck && !term && view === "home" && catErr[ck]) { $("list").hidden = false; $("list").replaceChildren(el("div", { class: "empty" }, el("p", { text: "تعذر تحميل المنتجات، تأكد من الإنترنت" }), el("button", { class: "pri", text: "إعادة المحاولة", onclick: () => { catLoaded[ck] = 0; catErr[ck] = false; render(); } }))); return; }
-  if (!list.length && ck && !term && view === "home" && catLoaded[ck] === 1) { $("list").replaceChildren(...Array.from({ length: 4 }, () => el("div", { class: "sk" }))); return; }
+  if (!list.length && ck && !term && view === "home" && catErr[ck]) { $("list").hidden = false; $("list").replaceChildren(el("div", { class: "empty" }, el("p", { text: "تعذر تحميل المنتجات، تأكد من الإنترنت" }), el("button", { class: "pri", text: "إعادة المحاولة", onclick: () => { const k2 = ck + (subTiles ? "|o" : ""); catLoaded[k2] = 0; delete catCursor[k2]; catErr[ck] = false; render(); } }))); return; }
+  if (!list.length && ck && !term && view === "home" && catLoaded[ck + (subTiles ? "|o" : "")] === 1) { $("list").replaceChildren(...Array.from({ length: 4 }, () => el("div", { class: "sk" }))); return; }
   paintList(list);
 }
 /* عرض أول 24 منتجاً فقط، والباقي يُحمَّل عند الاقتراب من آخر القائمة (أخفّ بكثير على الجوال) */
